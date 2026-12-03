@@ -36,7 +36,7 @@ pub const docs_description =
 
 pub const Fields = struct {
     pub const development =
-        \\True when the site is being served by the Zine live development
+        \\True when the site is being served by the zdoc live development
         \\webserver.
     ;
 

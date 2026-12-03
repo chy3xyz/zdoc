@@ -74,6 +74,24 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("mermaid loader still points at the CDN\n", .{});
         return error.CdnLoader;
     }
+
+    const llms = try read(io, gpa, root, "llms.txt");
+    try expectContains(llms, "# Fixture Docs");
+    try expectContains(llms, "> Fixture docs for GEO and chrome checks");
+    try expectContains(llms, "https://docs.example.com/");
+    try expectContains(llms, "快速开始");
+
+    const robots = try read(io, gpa, root, "robots.txt");
+    try expectContains(robots, "Sitemap: https://docs.example.com/sitemap.xml");
+    try expectContains(robots, "/llms.txt");
+
+    try expectContains(index, "application/ld+json");
+    try expectContains(index, "\"@type\":\"TechArticle\"");
+    try expectContains(index, "https://docs.example.com/");
+    try expectContains(index, "rel=\"alternate\"");
+    try expectContains(index, "href=\"/docs/llms.txt\"");
+    try expectContains(guide, "application/ld+json");
+    try expectContains(guide, "\"@type\":\"TechArticle\"");
 }
 
 fn read(io: Io, gpa: std.mem.Allocator, root: []const u8, rel: []const u8) ![]u8 {

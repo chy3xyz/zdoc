@@ -470,6 +470,37 @@ pub const Builtins = struct {
         }
     };
 
+    /// URL of the generated `llms.txt` (GEO).
+    pub const llmsTxt = struct {
+        pub const signature: Signature = .{ .ret = .String };
+
+        pub const docs_description =
+            \\Documentation mode: the URL of `llms.txt`, including the site's
+            \\URL prefix when the tree is published under a subdirectory.
+        ;
+
+        pub const examples =
+            \\`<link rel="alternate" type="text/plain" title="LLM instructions" href="$site.llmsTxt()">`
+        ;
+
+        pub fn call(
+            s: *const Site,
+            gpa: Allocator,
+            ctx: *const context.Root,
+            args: []const Value,
+        ) context.CallError!Value {
+            _ = s;
+            if (args.len != 0) return .{ .err = "expected 0 arguments" };
+            if (!root.docsModeEnabled) return String.init("");
+
+            var aw: Writer.Allocating = .init(gpa);
+            ctx.printLinkPrefix(&aw.writer, ctx.site._meta.variant_id, false) catch
+                return error.OutOfMemory;
+            aw.writer.writeAll(docs.LlmsTxt.file_name) catch return error.OutOfMemory;
+            return String.init(aw.written());
+        }
+    };
+
     pub const pages = struct {
         pub const signature: Signature = .{
             .ret = .{ .Many = .Page },

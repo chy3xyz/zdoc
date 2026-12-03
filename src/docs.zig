@@ -31,6 +31,14 @@ pub const Search = @import("docs/Search.zig");
 pub const Sitemap = @import("docs/Sitemap.zig");
 /// `:::` container rewriting.
 pub const Containers = @import("docs/Containers.zig");
+/// `llms.txt` generation (GEO).
+pub const LlmsTxt = @import("docs/LlmsTxt.zig");
+/// Per-page JSON-LD `TechArticle` (GEO).
+pub const JsonLd = @import("docs/JsonLd.zig");
+/// Default `robots.txt` (Sitemap + llms.txt note).
+pub const RobotsTxt = @import("docs/RobotsTxt.zig");
+/// `[[wikilink]]` rewriting.
+pub const Wikilinks = @import("docs/Wikilinks.zig");
 /// Keeping pages out of the site.
 pub const Exclude = @import("docs/Exclude.zig");
 const Variant = @import("Variant.zig");
@@ -51,6 +59,79 @@ pub const ebook_layout = "ebook.shtml";
 /// Which built-in layout a page gets when its frontmatter does not name one.
 pub fn defaultLayout(ebook: bool) []const u8 {
     return if (ebook) ebook_layout else default_layout;
+}
+
+/// Apply docs-mode source rewrites (`:::` then `[[wikilink]]`) before SuperMD.
+pub fn rewriteBody(
+    arena: std.mem.Allocator,
+    src: []const u8,
+) std.mem.Allocator.Error![]const u8 {
+    const after_containers = try Containers.rewrite(arena, src);
+    const mid = after_containers orelse src;
+    const after_wiki = try Wikilinks.rewrite(arena, mid);
+    return after_wiki orelse mid;
+}
+
+/// Build a unique title → page_id map for title-based wikilink resolution.
+/// Duplicate titles are omitted so an ambiguous name stays unresolved.
+pub fn buildTitleIndex(gpa: std.mem.Allocator, v: *Variant) std.mem.Allocator.Error!void {
+    v.title_index.clearRetainingCapacity();
+    var ambiguous: std.StringHashMapUnmanaged(void) = .empty;
+    defer ambiguous.deinit(gpa);
+
+    for (v.pages.items, 0..) |*page, id| {
+        if (!page._parse.active) continue;
+        const title = std.mem.trim(u8, page.title, " \t\r\n");
+        if (title.len == 0) continue;
+        if (ambiguous.contains(title)) continue;
+        const gop = try v.title_index.getOrPut(gpa, title);
+        if (gop.found_existing) {
+            _ = v.title_index.remove(title);
+            try ambiguous.put(gpa, title, {});
+            continue;
+        }
+        gop.value_ptr.* = @intCast(id);
+    }
+}
+
+/// Look up a page by exact title. Returns null when missing or ambiguous.
+pub fn resolveTitlePage(v: *const Variant, title: []const u8) ?u32 {
+    const trimmed = std.mem.trim(u8, title, " \t\r\n");
+    if (trimmed.len == 0) return null;
+    return v.title_index.get(trimmed);
+}
+
+/// Invert each page's outgoing page links into backlinks lists.
+pub fn invertBacklinks(gpa: std.mem.Allocator, v: *Variant) std.mem.Allocator.Error!void {
+    for (v.pages.items) |*page| {
+        page._analysis.backlinks = &.{};
+    }
+    // Count
+    var counts = try gpa.alloc(usize, v.pages.items.len);
+    defer gpa.free(counts);
+    @memset(counts, 0);
+    for (v.pages.items) |*page| {
+        for (page._analysis.outgoing) |to| {
+            if (to >= counts.len) continue;
+            counts[to] += 1;
+        }
+    }
+    // Allocate
+    for (v.pages.items, 0..) |*page, id| {
+        if (counts[id] == 0) continue;
+        page._analysis.backlinks = try gpa.alloc(u32, counts[id]);
+        counts[id] = 0; // reuse as write cursor
+    }
+    // Fill
+    for (v.pages.items, 0..) |*page, from| {
+        for (page._analysis.outgoing) |to| {
+            if (to >= v.pages.items.len) continue;
+            const dest = &v.pages.items[to];
+            if (dest._analysis.backlinks.len == 0) continue;
+            dest._analysis.backlinks[counts[to]] = @intCast(from);
+            counts[to] += 1;
+        }
+    }
 }
 
 /// Files that make up the built-in documentation theme.

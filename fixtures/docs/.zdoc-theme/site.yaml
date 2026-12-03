@@ -1,6 +1,8 @@
 title: Fixture Docs
 lang: zh-CN
 url_prefix: /docs/
+host: https://docs.example.com
+description: Fixture docs for GEO and chrome checks
 mermaid: vendor/mermaid/dist
 footer: Fixture footer
 versions:

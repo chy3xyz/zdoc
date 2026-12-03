@@ -14,6 +14,10 @@
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<title :text="$page.title"></title>
+		<!-- GEO: TechArticle JSON-LD. Built as one element because SuperHTML
+		     cannot concatenate strings into a script body. -->
+		<ctx :html="$page.jsonLd()"></ctx>
+		<link rel="alternate" type="text/plain" title="LLM instructions" href="$site.llmsTxt()">
 		<link rel="stylesheet" href="$site.asset('zdoc.css').link()">
 		<link rel="stylesheet" href="$site.asset('custom.css').link()">
 		<script defer src="$site.asset('zdoc.js').link()"></script>

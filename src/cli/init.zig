@@ -101,6 +101,22 @@ pub fn init(io: Io, gpa: Allocator, args: []const []const u8) bool {
             .src = @embedFile("init/docs/02-ship/index.md"),
         },
         .{
+            .path = "docs/.zdoc-theme/site.yaml",
+            .src = @embedFile("init/docs/site.yaml"),
+        },
+        .{
+            .path = "wiki/index.md",
+            .src = @embedFile("init/wiki/index.md"),
+        },
+        .{
+            .path = "wiki/01-overview/index.md",
+            .src = @embedFile("init/wiki/01-overview/index.md"),
+        },
+        .{
+            .path = "wiki/.zdoc-theme/site.yaml",
+            .src = @embedFile("init/wiki/site.yaml"),
+        },
+        .{
             .path = "book/index.md",
             .src = @embedFile("init/book/index.md"),
         },
@@ -115,6 +131,10 @@ pub fn init(io: Io, gpa: Allocator, args: []const []const u8) bool {
         .{
             .path = "book/03-result.md",
             .src = @embedFile("init/book/03-result.md"),
+        },
+        .{
+            .path = "book/.zdoc-theme/site.yaml",
+            .src = @embedFile("init/book/site.yaml"),
         },
     };
 
@@ -150,18 +170,20 @@ pub fn init(io: Io, gpa: Allocator, args: []const []const u8) bool {
         , .{});
     } else std.debug.print(
         \\
-        \\Official site is ready. The landing, product page and blog
-        \\build together. Docs and the paper are Markdown trees beside them.
-        \\
-        \\  zdoc                 preview the landing
-        \\  zdoc site            build the landing, product and blog into public/
-        \\  zdoc docs docs --output public/docs --url-prefix /docs --title "南窗"
-        \\  zdoc ebook book --output public/book --url-prefix /book --title "作品如何变成收入"
-        \\
-        \\Build the site first, then docs and the book into that same public/.
-        \\The landing links to /docs/ and /book/.
-        \\
-    , .{});
+            \\Official site is ready. The landing, product page and blog
+            \\build together. Docs, wiki and the paper are Markdown trees
+            \\beside them.
+            \\
+            \\  zdoc                 preview the landing
+            \\  zdoc portal          build landing + docs + wiki + book into public/
+            \\
+            \\Or build the pieces separately:
+            \\  zdoc site
+            \\  zdoc docs docs --output public/docs --url-prefix /docs --title "南窗"
+            \\  zdoc wiki wiki --output public/wiki --url-prefix /wiki --title "词条库"
+            \\  zdoc ebook book --output public/book --url-prefix /book --title "作品如何变成收入"
+            \\
+        , .{});
 
     return false;
 }
@@ -211,12 +233,13 @@ const Command = struct {
             if (std.mem.eql(u8, a, "--multilingual")) {
                 multilingual = true;
             } else if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
-                fatal.msg(
+                fatal.usage(
                     \\Usage: zdoc init [dir]
                     \\
                     \\Write an official site into [dir], or the current directory.
                     \\The landing, a product page and a blog are a zine project.
-                    \\docs/ and book/ are Markdown trees for `zdoc docs` and `zdoc ebook`.
+                    \\docs/, wiki/, and book/ are Markdown trees for
+                    \\`zdoc docs`, `zdoc wiki`, and `zdoc ebook`.
                     \\
                     \\Command specific options:
                     \\  --multilingual   Setup a sample multilingual website

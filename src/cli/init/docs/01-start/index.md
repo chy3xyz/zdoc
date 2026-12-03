@@ -6,4 +6,4 @@
 2. 版式放进 `layouts/`。门户的结构在 `layouts/index.shtml`。
 3. 在放着 `zine.ziggy` 的目录里运行 `zdoc`，先看，再构建。
 
-文档和论文不走这一套模板。它们是旁边的 Markdown 目录，用 `zdoc docs` 和 `zdoc ebook` 构建到 `public/docs` 和 `public/book`。
+文档和论文是旁边的 Markdown 目录。一次写完三样东西时，用 `zdoc portal` 打进同一个 `public/`。

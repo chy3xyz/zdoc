@@ -92,7 +92,11 @@ pub const Job = union(enum) {
 };
 
 pub fn start(io: Io) void {
-    assert(!started);
+    // A single process may run more than one build (`zdoc portal` builds
+    // the landing, then docs, then the book). The pool stays up for the
+    // process lifetime in release builds; in debug the previous command
+    // may have stopped it, so starting again is fine.
+    if (started) return;
     started = true;
 
     wg = .{ .io = io };
@@ -121,11 +125,13 @@ pub fn start(io: Io) void {
 
 pub fn stopWaitAndDeinit(io: Io) void {
     if (builtin.mode != .debug) return;
+    if (!started) return;
     if (builtin.single_threaded) addJob(io, .leave);
 
     for (threads) |_| addJob(io, .leave);
     for (threads) |t| t.join();
     gpa.free(threads);
+    started = false;
 }
 
 var single_threaded_arena_state = std.heap.ArenaAllocator.init(gpa);
@@ -140,7 +146,10 @@ pub fn addJob(io: Io, job: Job) void {
         }
     } else {
         wg.start();
-        ch.put(io, job) catch unreachable;
+        ch.put(io, job) catch |err| fatal.msg(
+            "error: worker queue failed while scheduling a job: {s}\n",
+            .{@errorName(err)},
+        );
     }
 }
 
@@ -661,6 +670,8 @@ fn analyzeContent(
     const index_html: String = @fromBackingInt(@intCast(11));
     assert(variant.string_table.get("index.html") == index_html);
 
+    var outgoing: std.ArrayListUnmanaged(u32) = .empty;
+
     // Tracks `<script>`/`<style>` bodies while traversing inline HTML nodes.
     var raw_text: ?[]const u8 = null;
 
@@ -1010,6 +1021,11 @@ fn analyzeContent(
                                         }
                                     }
                                 }
+                                if (docs_mode) {
+                                    if (docs.resolveTitlePage(variant, link_ref)) |pid| {
+                                        break :blk variant.pages.items[pid]._scan.file.path;
+                                    }
+                                }
                                 log.debug("page link '{s}': path not found", .{p.ref});
                                 if (builtin.mode == .debug) {
                                     var it = std.mem.tokenizeScalar(u8, p.ref, '/');
@@ -1080,6 +1096,9 @@ fn analyzeContent(
                                         prefix,
                                         link_ref,
                                     )) |resolved| break :blk resolved;
+                                    if (docs.resolveTitlePage(variant, link_ref)) |pid| {
+                                        break :blk variant.pages.items[pid]._scan.file.path;
+                                    }
                                 } else if (variant.path_table.getPathNoName(
                                     &variant.string_table,
                                     prefix,
@@ -1126,6 +1145,9 @@ fn analyzeContent(
                                         buf.items,
                                         link_ref,
                                     )) |resolved| break :blk resolved;
+                                    if (docs.resolveTitlePage(variant, link_ref)) |pid| {
+                                        break :blk variant.pages.items[pid]._scan.file.path;
+                                    }
                                 } else {
                                     const is_index_page = page._scan.file.name == index_smd;
                                     if (!is_index_page) {
@@ -1228,6 +1250,10 @@ fn analyzeContent(
                             .variant_id = other_page._scan.variant_id,
                             .path = @backingInt(resolved_path),
                         };
+
+                        if (docs_mode and resolved_id != page._scan.page_id) {
+                            try outgoing.append(page_arena, resolved_id);
+                        }
 
                         if (val.alternative) |alt_name| {
                             log.debug("absolute page link '{s}' has alternative: {s}", .{
@@ -1479,6 +1505,8 @@ fn analyzeContent(
         }
         errors.clearRetainingCapacity();
     }
+
+    page._analysis.outgoing = try outgoing.toOwnedSlice(page_arena);
 }
 
 pub const RenderJobKind = union(enum) { main, alternative: u32 };

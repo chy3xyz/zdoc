@@ -45,6 +45,9 @@ collisions: std.ArrayListUnmanaged(Collision),
 /// The documentation sidebar, built from the content tree after parsing.
 /// Empty in blog mode.
 sidebar: []const @import("docs/Sidebar.zig").Item = &.{},
+/// Unique page titles → page id, for `[[wikilink]]` title resolution.
+/// Ambiguous titles are omitted. Empty in blog mode.
+title_index: std.StringHashMapUnmanaged(u32) = .empty,
 
 i18n: context.Map.DynamicDict,
 i18n_src: [:0]const u8,

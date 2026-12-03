@@ -39,6 +39,11 @@ struct Chrome {
     lang: ?bytes,
     /// URL prefix, the same shape as `--url-prefix`.
     url_prefix: ?bytes,
+    /// Public site origin for GEO (`llms.txt`, JSON-LD), such as
+    /// `https://example.com`. Without it those files use site-absolute paths.
+    host: ?bytes,
+    /// One-line site summary for `llms.txt` and structured data.
+    description: ?bytes,
     /// Vendored mermaid file or dist directory, relative to the directory
     /// `zdoc` is run from.
     mermaid: ?bytes,

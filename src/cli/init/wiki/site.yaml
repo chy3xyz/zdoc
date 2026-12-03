@@ -1,0 +1,6 @@
+# Optional chrome for `zdoc wiki`. Lives at wiki/.zdoc-theme/site.yaml.
+title: 词条库
+lang: zh-CN
+url_prefix: /wiki/
+# host: https://wiki.example.com
+description: 南窗词条与内部笔记

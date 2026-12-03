@@ -1,0 +1,7 @@
+# Optional chrome for `zdoc docs`. Lives at docs/.zdoc-theme/site.yaml.
+title: 南窗
+lang: zh-CN
+url_prefix: /docs/
+# Public origin for GEO (`llms.txt` + JSON-LD absolute URLs). Omit for paths only.
+# host: https://docs.example.com
+description: 南窗产品文档

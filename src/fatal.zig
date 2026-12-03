@@ -1,10 +1,23 @@
 const std = @import("std");
-const main = @import("main.zig");
 const builtin = @import("builtin");
+
+/// Set from `main` when `ZDOC_DEBUG_TRACE` is in the process environment.
+/// Opt-in stack dump on `msg` in debug builds; `--help` uses `usage` instead.
+pub var debug_trace = false;
 
 pub fn msg(comptime fmt: []const u8, args: anytype) noreturn {
     std.debug.print(fmt, args);
-    if (builtin.mode == .debug) std.debug.panic("\n\n(Zine debug stack trace)\n", .{});
+    // Help and usage must exit cleanly even in debug builds. Real failures
+    // can still dump a stack when ZDOC_DEBUG_TRACE is set.
+    if (builtin.mode == .debug and debug_trace) {
+        std.debug.panic("\n\n(zdoc debug stack trace)\n", .{});
+    }
+    std.process.exit(1);
+}
+
+/// Print usage text and exit 1 without a debug panic. Prefer this for `--help`.
+pub fn usage(comptime fmt: []const u8, args: anytype) noreturn {
+    std.debug.print(fmt, args);
     std.process.exit(1);
 }
 
@@ -30,11 +43,14 @@ pub fn help() noreturn {
         \\                     that directory has a zine.ziggy
         \\  blog [dir]         Build the blog the same way: dated posts and a
         \\                     feed. Defaults to 'blog/' when it has a zine.ziggy
-        \\  docs [dir]         Build a documentation site from Markdown, with
-        \\                     no config file. Defaults to 'docs/' when that
-        \\                     directory exists, otherwise the current directory
-        \\  ebook [dir]        Build that same tree as a book. The root page
-        \\                     is the cover; other pages are chapters
+            \\  docs [dir]         Build a documentation site from Markdown, with
+            \\                     no config file. Defaults to 'docs/' when that
+            \\                     directory exists, otherwise the current directory
+            \\  ebook [dir]        Build that same tree as a book. The root page
+            \\                     is the cover; other pages are chapters
+            \\  wiki [dir]         The same engine as docs, defaulting to 'wiki/'
+            \\  portal [dir]       Build the landing, blog, docs, wiki, and book
+            \\                     into one public/ tree (the layout `zdoc init` writes)
         \\  (no command)       Development server. With zine.ziggy, previews the
         \\                     site or blog. Otherwise previews the docs tree
         \\  init [dir]         Initialize an official site: landing, product,

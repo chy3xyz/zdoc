@@ -225,6 +225,8 @@ h1, h2, p { margin: 0; }
 
 .room-docs { background: var(--surface); }
 
+.room-wiki { background: var(--tint-2); }
+
 .room-paper {
   grid-column: 1 / -1;
   flex-direction: row;

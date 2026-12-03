@@ -160,6 +160,11 @@ _analysis: struct {
     /// so that "my metadata was ignored" is distinguishable from "I have no
     /// metadata".
     frontmatter_skipped: []docs.frontmatter.Skipped = &.{},
+    /// Page ids this page successfully linked to (docs mode). Filled during
+    /// analysis; inverted into `backlinks` on the main thread afterwards.
+    outgoing: []u32 = &.{},
+    /// Page ids that link to this page. Empty until `docs.invertBacklinks`.
+    backlinks: []u32 = &.{},
 } = .{},
 
 // Valid if analysis contains no errors and build mode == .memory
@@ -518,11 +523,10 @@ pub fn parse(
                     .ast = undefined,
                 },
             };
-            const nofm_rewritten = docs.Containers.rewrite(arena, full_src) catch
-                fatal.oom();
+            const nofm_body = docs.rewriteBody(arena, full_src) catch fatal.oom();
             const ast = supermd.Ast.init(
                 gpa,
-                if (nofm_rewritten) |r| r else full_src,
+                nofm_body,
                 cmark,
                 .{ .auto_target_blank = cfg.supermd.auto_target_blank },
             ) catch fatal.oom();
@@ -695,13 +699,11 @@ fn parseDocsFrontmatter(
         },
     };
 
-    // `:::` containers are rewritten before SuperMD sees the text, because
-    // SuperMD has no syntax for them and its `setDirective` can only attach a
-    // directive to a node that already exists -- there is no way to build the
-    // blockquote these need after the fact.
+    // `:::` containers and `[[wikilinks]]` are rewritten before SuperMD sees
+    // the text: SuperMD has no syntax for either, and `setDirective` can only
+    // attach a directive to a node that already exists.
     const body_src = full_src[body_offset..];
-    const rewritten = docs.Containers.rewrite(arena, body_src) catch fatal.oom();
-    const md_src = if (rewritten) |r| r else body_src;
+    const md_src = docs.rewriteBody(arena, body_src) catch fatal.oom();
 
     const ast = supermd.Ast.init(gpa, md_src, cmark, .{
         .auto_target_blank = false,
@@ -2487,6 +2489,125 @@ pub const Builtins = struct {
         ) context.CallError!Value {
             if (args.len != 0) return .{ .err = "expected 0 arguments" };
             return Bool.init(p.description.len != 0);
+        }
+    };
+
+    pub const jsonLd = struct {
+        pub const signature: Signature = .{ .ret = .String };
+        pub const docs_description =
+            \\Documentation mode: a `<script type="application/ld+json">`
+            \\TechArticle for this page. Mount with `:html`. When
+            \\`.zdoc-theme/site.yaml` sets `host`, the `url` is absolute;
+            \\otherwise it is a site-absolute path.
+        ;
+        pub const examples =
+            \\<ctx :html="$page.jsonLd()"></ctx>
+        ;
+        pub fn call(
+            p: *const Page,
+            gpa: Allocator,
+            ctx: *const context.Root,
+            args: []const Value,
+        ) context.CallError!Value {
+            if (args.len != 0) return .{ .err = "expected 0 arguments" };
+            if (!root.docsModeEnabled) return String.init("");
+
+            const v = &ctx._meta.build.variants[p._scan.variant_id];
+            const url_prefix = switch (ctx.site._meta.kind) {
+                .simple => |prefix| prefix,
+                .multi => |loc| loc.output_prefix_override orelse loc.code,
+            };
+            var path_aw: Writer.Allocating = .init(gpa);
+            path_aw.writer.print("{f}", .{
+                p._scan.url.fmt(
+                    &v.string_table,
+                    &v.path_table,
+                    if (url_prefix.len == 0) null else url_prefix,
+                    true,
+                ),
+            }) catch return error.OutOfMemory;
+
+            var date_buf: [10]u8 = undefined;
+            const date_modified: []const u8 = blk: {
+                const src = p.sourcePath(gpa, v) catch return error.OutOfMemory;
+                defer gpa.free(src);
+                const dates = ctx._meta.build.docs_git_dates;
+                const vid = p._scan.variant_id;
+                if (vid >= dates.len) break :blk "";
+                const date = dates[vid].get(src) orelse break :blk "";
+                break :blk docs.GitDates.isoDay(&date_buf, date);
+            };
+
+            const chrome = ctx._meta.build.cfg.chrome;
+            const lang = switch (ctx.site._meta.kind) {
+                .simple => ctx.site.lang,
+                .multi => |loc| loc.code,
+            };
+            var html: Writer.Allocating = .init(gpa);
+            docs.JsonLd.writeScript(&html.writer, .{
+                .title = p.title,
+                .description = p.description,
+                .path = path_aw.written(),
+                .host = chrome.host,
+                .date_modified = date_modified,
+                .lang = lang,
+                .site_title = ctx.site.title,
+                .site_description = chrome.description,
+            }) catch return error.OutOfMemory;
+            return String.init(html.written());
+        }
+    };
+
+    pub const hasBacklinks = struct {
+        pub const signature: Signature = .{ .ret = .Bool };
+        pub const docs_description =
+            \\Documentation mode: true when at least one other page links here.
+        ;
+        pub const examples =
+            \\<section :if="$page.hasBacklinks()">...</section>
+        ;
+        pub fn call(
+            p: *const Page,
+            _: Allocator,
+            _: *const context.Root,
+            args: []const Value,
+        ) context.CallError!Value {
+            if (args.len != 0) return .{ .err = "expected 0 arguments" };
+            return Bool.init(p._analysis.backlinks.len != 0);
+        }
+    };
+
+    pub const backlinks = struct {
+        pub const signature: Signature = .{ .ret = .{ .Many = .Page } };
+        pub const docs_description =
+            \\Documentation mode: pages that link to this page, for a
+            \\backlinks list under the article.
+        ;
+        pub const examples =
+            \\<ul :loop="$page.backlinks()">
+            \\  <li><a href="$loop.it.link()" :text="$loop.it.title"></a></li>
+            \\</ul>
+        ;
+        pub fn call(
+            p: *const Page,
+            gpa: Allocator,
+            ctx: *const context.Root,
+            args: []const Value,
+        ) context.CallError!Value {
+            if (args.len != 0) return .{ .err = "expected 0 arguments" };
+            if (p._analysis.backlinks.len == 0) return context.Array.Empty;
+
+            const v = &ctx._meta.build.variants[p._scan.variant_id];
+            const pages = try gpa.alloc(Value, p._analysis.backlinks.len);
+            var out_idx: usize = 0;
+            for (p._analysis.backlinks) |pid| {
+                if (pid >= v.pages.items.len) continue;
+                const other = &v.pages.items[pid];
+                if (!other._parse.active) continue;
+                pages[out_idx] = .{ .page = other };
+                out_idx += 1;
+            }
+            return context.Array.init(gpa, Value, pages[0..out_idx]);
         }
     };
 

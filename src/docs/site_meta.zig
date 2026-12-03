@@ -35,6 +35,11 @@ pub const Chrome = struct {
     lang: []const u8 = "",
     /// URL prefix, the same shape as `--url-prefix`.
     url_prefix: []const u8 = "",
+    /// Public site origin for GEO (`llms.txt`, JSON-LD), such as
+    /// `https://example.com`. Without it those files use site-absolute paths.
+    host: []const u8 = "",
+    /// One-line site summary for `llms.txt` and structured data.
+    description: []const u8 = "",
     /// Vendored mermaid file or dist directory, relative to the directory
     /// `zdoc` is run from. A `--mermaid` flag replaces this.
     mermaid: []const u8 = "",
@@ -52,19 +57,9 @@ pub const Parsed = struct {
 };
 
 pub fn parse(gpa: Allocator, src: []const u8) error{OutOfMemory}!Parsed {
-    var logo: ?[]const u8 = null;
-    var footer: ?[]const u8 = null;
-    var edit_url: ?[]const u8 = null;
-    var title: ?[]const u8 = null;
-    var lang: ?[]const u8 = null;
-    var url_prefix: ?[]const u8 = null;
-    var mermaid: ?[]const u8 = null;
-    var locales: std.ArrayListUnmanaged(LocaleLink) = .empty;
-    var versions: std.ArrayListUnmanaged(VersionLink) = .empty;
+    var p: Partial = .{ .gpa = gpa };
     const OpenList = enum { none, locales, versions };
     var open: OpenList = .none;
-    var locale_item: ?LocaleLink = null;
-    var version_item: ?VersionLink = null;
 
     var it = std.mem.splitScalar(u8, src, '\n');
     while (it.next()) |raw_line| {
@@ -74,86 +69,218 @@ pub fn parse(gpa: Allocator, src: []const u8) error{OutOfMemory}!Parsed {
         const indent = leadingSpaces(line);
         const text = std.mem.trim(u8, line, " ");
         if (indent == 0) {
-            if (try finishItem(LocaleLink, "locale", gpa, &locales, &locale_item)) |err| return .{ .err = err };
-            if (try finishItem(VersionLink, "version", gpa, &versions, &version_item)) |err| return .{ .err = err };
+            if (try finishItem(LocaleLink, "locale", gpa, &p.locales, &p.locale_item)) |err| return p.fail(err);
+            if (try finishItem(VersionLink, "version", gpa, &p.versions, &p.version_item)) |err| return p.fail(err);
             open = .none;
-            const key, const value = splitField(text) orelse return .{
-                .err = "site.yaml: expected 'key: value'",
-            };
+            const key, const value = splitField(text) orelse return p.fail("site.yaml: expected 'key: value'");
             if (std.mem.eql(u8, key, "locales")) {
-                if (value.len != 0) return .{ .err = "site.yaml: 'locales' is a list, not a scalar" };
+                if (value.len != 0) return p.fail("site.yaml: 'locales' is a list, not a scalar");
                 open = .locales;
                 continue;
             }
             if (std.mem.eql(u8, key, "versions")) {
-                if (value.len != 0) return .{ .err = "site.yaml: 'versions' is a list, not a scalar" };
+                if (value.len != 0) return p.fail("site.yaml: 'versions' is a list, not a scalar");
                 open = .versions;
                 continue;
             }
             const stored = try unquote(gpa, value);
-            if (stored.len == 0) return .{ .err = "site.yaml: a value is empty" };
+            if (stored.len == 0) {
+                gpa.free(stored);
+                return p.fail("site.yaml: a value is empty");
+            }
             if (std.mem.eql(u8, key, "logo")) {
                 if (!validLogo(stored)) {
                     gpa.free(stored);
-                    return .{
-                        .err = "site.yaml: 'logo' must be a file name in the theme directory",
-                    };
+                    return p.fail("site.yaml: 'logo' must be a file name in the theme directory");
                 }
-                if (logo != null) return .{ .err = "site.yaml: 'logo' is repeated" };
-                logo = stored;
+                if (p.logo != null) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'logo' is repeated");
+                }
+                p.logo = stored;
             } else if (std.mem.eql(u8, key, "footer")) {
-                if (footer != null) return .{ .err = "site.yaml: 'footer' is repeated" };
-                footer = stored;
+                if (p.footer != null) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'footer' is repeated");
+                }
+                p.footer = stored;
             } else if (std.mem.eql(u8, key, "edit_url")) {
-                if (edit_url != null) return .{ .err = "site.yaml: 'edit_url' is repeated" };
-                edit_url = stored;
+                if (p.edit_url != null) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'edit_url' is repeated");
+                }
+                p.edit_url = stored;
             } else if (std.mem.eql(u8, key, "title")) {
-                if (title != null) return .{ .err = "site.yaml: 'title' is repeated" };
-                title = stored;
+                if (p.title != null) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'title' is repeated");
+                }
+                p.title = stored;
             } else if (std.mem.eql(u8, key, "lang")) {
-                if (lang != null) return .{ .err = "site.yaml: 'lang' is repeated" };
-                lang = stored;
+                if (p.lang != null) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'lang' is repeated");
+                }
+                p.lang = stored;
             } else if (std.mem.eql(u8, key, "url_prefix")) {
-                if (url_prefix != null) return .{ .err = "site.yaml: 'url_prefix' is repeated" };
-                url_prefix = stored;
+                if (p.url_prefix != null) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'url_prefix' is repeated");
+                }
+                p.url_prefix = stored;
+            } else if (std.mem.eql(u8, key, "host")) {
+                if (p.host != null) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'host' is repeated");
+                }
+                if (!validHost(stored)) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'host' must be an http(s) origin without a path");
+                }
+                p.host = stored;
+            } else if (std.mem.eql(u8, key, "description")) {
+                if (p.description != null) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'description' is repeated");
+                }
+                p.description = stored;
             } else if (std.mem.eql(u8, key, "mermaid")) {
-                if (mermaid != null) return .{ .err = "site.yaml: 'mermaid' is repeated" };
-                mermaid = stored;
+                if (p.mermaid != null) {
+                    gpa.free(stored);
+                    return p.fail("site.yaml: 'mermaid' is repeated");
+                }
+                p.mermaid = stored;
             } else {
-                return .{ .err = try std.fmt.allocPrint(gpa, "site.yaml: unknown key '{s}'", .{key}) };
+                gpa.free(stored);
+                return p.fail(try std.fmt.allocPrint(gpa, "site.yaml: unknown key '{s}'", .{key}));
             }
             continue;
         }
 
         switch (open) {
-            .none => return .{ .err = "site.yaml: indented line is not under 'locales' or 'versions'" },
+            .none => return p.fail("site.yaml: indented line is not under 'locales' or 'versions'"),
             .locales => {
-                if (try takeListLine(LocaleLink, "locale", gpa, &locales, &locale_item, text)) |err| {
-                    return .{ .err = err };
+                if (try takeListLine(LocaleLink, "locale", gpa, &p.locales, &p.locale_item, text)) |err| {
+                    return p.fail(err);
                 }
             },
             .versions => {
-                if (try takeListLine(VersionLink, "version", gpa, &versions, &version_item, text)) |err| {
-                    return .{ .err = err };
+                if (try takeListLine(VersionLink, "version", gpa, &p.versions, &p.version_item, text)) |err| {
+                    return p.fail(err);
                 }
             },
         }
     }
 
-    if (try finishItem(LocaleLink, "locale", gpa, &locales, &locale_item)) |err| return .{ .err = err };
-    if (try finishItem(VersionLink, "version", gpa, &versions, &version_item)) |err| return .{ .err = err };
+    if (try finishItem(LocaleLink, "locale", gpa, &p.locales, &p.locale_item)) |err| return p.fail(err);
+    if (try finishItem(VersionLink, "version", gpa, &p.versions, &p.version_item)) |err| return p.fail(err);
 
-    return .{ .chrome = .{
-        .logo = logo orelse "",
-        .footer = footer orelse "",
-        .edit_url = edit_url orelse "",
-        .title = title orelse "",
-        .lang = lang orelse "",
-        .url_prefix = url_prefix orelse "",
-        .mermaid = mermaid orelse "",
-        .locales = try locales.toOwnedSlice(gpa),
-        .versions = try versions.toOwnedSlice(gpa),
-    } };
+    const locales = try p.locales.toOwnedSlice(gpa);
+    errdefer {
+        for (locales) |l| {
+            gpa.free(l.name);
+            gpa.free(l.prefix);
+        }
+        gpa.free(locales);
+    }
+    const versions = try p.versions.toOwnedSlice(gpa);
+    // Ownership of scalars moves into the returned chrome; clear so discard
+    // is not needed on the success path.
+    const chrome: Chrome = .{
+        .logo = p.logo orelse "",
+        .footer = p.footer orelse "",
+        .edit_url = p.edit_url orelse "",
+        .title = p.title orelse "",
+        .lang = p.lang orelse "",
+        .url_prefix = p.url_prefix orelse "",
+        .host = p.host orelse "",
+        .description = p.description orelse "",
+        .mermaid = p.mermaid orelse "",
+        .locales = locales,
+        .versions = versions,
+    };
+    p.logo = null;
+    p.footer = null;
+    p.edit_url = null;
+    p.title = null;
+    p.lang = null;
+    p.url_prefix = null;
+    p.host = null;
+    p.description = null;
+    p.mermaid = null;
+    p.locales = .empty;
+    p.versions = .empty;
+    return .{ .chrome = chrome };
+}
+
+const Partial = struct {
+    gpa: Allocator,
+    logo: ?[]const u8 = null,
+    footer: ?[]const u8 = null,
+    edit_url: ?[]const u8 = null,
+    title: ?[]const u8 = null,
+    lang: ?[]const u8 = null,
+    url_prefix: ?[]const u8 = null,
+    host: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    mermaid: ?[]const u8 = null,
+    locales: std.ArrayListUnmanaged(LocaleLink) = .empty,
+    versions: std.ArrayListUnmanaged(VersionLink) = .empty,
+    locale_item: ?LocaleLink = null,
+    version_item: ?VersionLink = null,
+
+    fn fail(self: *Partial, msg: []const u8) Parsed {
+        self.discard();
+        return .{ .err = msg };
+    }
+
+    fn discard(self: *Partial) void {
+        const gpa = self.gpa;
+        if (self.logo) |s| gpa.free(s);
+        if (self.footer) |s| gpa.free(s);
+        if (self.edit_url) |s| gpa.free(s);
+        if (self.title) |s| gpa.free(s);
+        if (self.lang) |s| gpa.free(s);
+        if (self.url_prefix) |s| gpa.free(s);
+        if (self.host) |s| gpa.free(s);
+        if (self.description) |s| gpa.free(s);
+        if (self.mermaid) |s| gpa.free(s);
+        if (self.locale_item) |l| freeLinkFields(gpa, l);
+        if (self.version_item) |v| freeLinkFields(gpa, v);
+        for (self.locales.items) |l| freeLinkFields(gpa, l);
+        for (self.versions.items) |v| freeLinkFields(gpa, v);
+        self.locales.deinit(gpa);
+        self.versions.deinit(gpa);
+        self.* = .{ .gpa = gpa };
+    }
+};
+
+fn freeLinkFields(gpa: Allocator, link: anytype) void {
+    if (link.name.len != 0) gpa.free(link.name);
+    if (link.prefix.len != 0) gpa.free(link.prefix);
+}
+
+/// `https://example.com` with no path/query/fragment/userinfo.
+/// Trailing slash is fine.
+fn validHost(value: []const u8) bool {
+    const u = std.Uri.parse(value) catch return false;
+    if (!(std.mem.eql(u8, u.scheme, "http") or std.mem.eql(u8, u.scheme, "https"))) return false;
+    if (u.host == null) return false;
+    if (u.user != null or u.password != null) return false;
+    if (u.query != null) return false;
+    if (u.fragment != null) return false;
+    if (!u.path.isEmpty()) {
+        switch (u.path) {
+            .raw => |p| if (!(p.len == 0 or std.mem.eql(u8, p, "/"))) return false,
+            .percent_encoded => |p| if (!(p.len == 0 or std.mem.eql(u8, p, "/"))) return false,
+        }
+    }
+    return true;
+}
+
+/// Strip a trailing slash so `host` + `/docs/` joins cleanly.
+pub fn trimHost(host: []const u8) []const u8 {
+    return std.mem.trimEnd(u8, host, "/");
 }
 
 fn finishItem(
@@ -165,8 +292,14 @@ fn finishItem(
 ) error{OutOfMemory}!?[]const u8 {
     const current = item.* orelse return null;
     item.* = null;
-    if (current.name.len == 0) return "site.yaml: a " ++ kind ++ " is missing 'name'";
-    if (current.prefix.len == 0) return "site.yaml: a " ++ kind ++ " is missing 'prefix'";
+    if (current.name.len == 0) {
+        freeLinkFields(gpa, current);
+        return "site.yaml: a " ++ kind ++ " is missing 'name'";
+    }
+    if (current.prefix.len == 0) {
+        freeLinkFields(gpa, current);
+        return "site.yaml: a " ++ kind ++ " is missing 'prefix'";
+    }
     try list.append(gpa, current);
     return null;
 }
@@ -193,14 +326,24 @@ fn takeListLine(
 fn assignLinkField(comptime kind: []const u8, gpa: Allocator, item: anytype, text: []const u8) error{OutOfMemory}!?[]const u8 {
     const key, const value = splitField(text) orelse return "site.yaml: expected 'key: value' in a " ++ kind;
     const stored = try unquote(gpa, value);
-    if (stored.len == 0) return "site.yaml: a " ++ kind ++ " value is empty";
+    if (stored.len == 0) {
+        gpa.free(stored);
+        return "site.yaml: a " ++ kind ++ " value is empty";
+    }
     if (std.mem.eql(u8, key, "name")) {
-        if (item.name.len != 0) return "site.yaml: a " ++ kind ++ " repeats 'name'";
+        if (item.name.len != 0) {
+            gpa.free(stored);
+            return "site.yaml: a " ++ kind ++ " repeats 'name'";
+        }
         item.name = stored;
     } else if (std.mem.eql(u8, key, "prefix")) {
-        if (item.prefix.len != 0) return "site.yaml: a " ++ kind ++ " repeats 'prefix'";
+        if (item.prefix.len != 0) {
+            gpa.free(stored);
+            return "site.yaml: a " ++ kind ++ " repeats 'prefix'";
+        }
         item.prefix = stored;
     } else {
+        gpa.free(stored);
         return try std.fmt.allocPrint(gpa, "site.yaml: unknown " ++ kind ++ " key '{s}'", .{key});
     }
     return null;
@@ -408,6 +551,45 @@ test "site.yaml reads versions and locales in either order" {
         try testing.expectEqualStrings("English", parsed.chrome.locales[1].name);
         try testing.expectEqualStrings("/en/", parsed.chrome.locales[1].prefix);
     }
+}
+
+test "site.yaml reads host and description" {
+    const parsed = try parse(testing.allocator,
+        \\host: https://docs.example.com/
+        \\description: "Fixture blurb"
+    );
+    defer {
+        testing.allocator.free(parsed.chrome.host);
+        testing.allocator.free(parsed.chrome.description);
+    }
+    try testing.expect(parsed.err == null);
+    try testing.expectEqualStrings("https://docs.example.com/", parsed.chrome.host);
+    try testing.expectEqualStrings("Fixture blurb", parsed.chrome.description);
+    try testing.expectEqualStrings("https://docs.example.com", trimHost(parsed.chrome.host));
+}
+
+test "site.yaml rejects a host with a path" {
+    const parsed = try parse(testing.allocator, "host: https://example.com/docs\n");
+    try testing.expectEqualStrings(
+        "site.yaml: 'host' must be an http(s) origin without a path",
+        parsed.err.?,
+    );
+}
+
+test "site.yaml rejects a host with userinfo" {
+    const parsed = try parse(testing.allocator, "host: https://user:pass@example.com\n");
+    try testing.expectEqualStrings(
+        "site.yaml: 'host' must be an http(s) origin without a path",
+        parsed.err.?,
+    );
+}
+
+test "site.yaml error path frees prior scalars" {
+    const parsed = try parse(testing.allocator,
+        \\title: Keep
+        \\host: https://bad.example.com/path
+    );
+    try testing.expect(parsed.err != null);
 }
 
 test "site.yaml rejects a scalar versions value" {

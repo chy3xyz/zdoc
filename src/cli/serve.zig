@@ -44,7 +44,7 @@ pub const ServeEvent = union(enum) {
 pub fn serve(io: Io, gpa: Allocator, args: []const []const u8) error{OutOfMemory}!noreturn {
     if (builtin.single_threaded) {
         std.debug.print(
-            "error: single-threaded zine does not yet support running the live server, sorry\n\n",
+            "error: single-threaded zdoc does not yet support running the live server, sorry\n\n",
             .{},
         );
 
@@ -70,15 +70,16 @@ pub fn serve(io: Io, gpa: Allocator, args: []const []const u8) error{OutOfMemory
         .{@errorName(err)},
     );
 
-    // A Zine project keeps the live server it has always had. Anything else
-    // is the tree `zdoc docs` builds when given no path: `docs/` if that
-    // directory exists, otherwise the current directory.
+    // A zine.ziggy project keeps the live server it has always had. Anything
+    // else is a Markdown tree: prefer `docs/`, then `wiki/`, then `book/`,
+    // else the current directory under docs mode.
     const docs_preview = !zineConfigExists(io, gpa);
     var cfg: root.Config = undefined;
     var base_dir_path: []const u8 = undefined;
     var docs_theme_dir: ?[]const u8 = null;
     if (docs_preview) {
-        const docs_cmd = docs_cli.DocsOptions.parse(io, gpa, &.{}, false) catch fatal.oom();
+        const kind = docs_cli.previewSiteKind(io);
+        const docs_cmd = docs_cli.DocsOptions.parse(io, gpa, &.{}, kind) catch fatal.oom();
         defer docs_cmd.deinit(gpa);
         cfg = docs_cmd.config;
         base_dir_path = docs_cmd.base_dir_path;
@@ -108,7 +109,7 @@ pub fn serve(io: Io, gpa: Allocator, args: []const []const u8) error{OutOfMemory
             );
 
             for (ml.locales) |l| if (l.host_url_override != null) {
-                fatal.msg("error: host_url_override is not yet supported by the zine live server, sorry!", .{});
+                fatal.msg("error: host_url_override is not yet supported by the zdoc live server, sorry!", .{});
             };
         },
     }
@@ -222,11 +223,17 @@ pub fn serve(io: Io, gpa: Allocator, args: []const []const u8) error{OutOfMemory
     ) = .empty;
 
     while (true) {
-        const event = channel.get(io) catch unreachable;
+        const event = channel.get(io) catch |err| fatal.msg(
+            "error: live-reload channel failed: {s}\n",
+            .{@errorName(err)},
+        );
         log.debug("new event: {s}", .{@tagName(event)});
         switch (event) {
             .change => {
-                build_lock.lock(io) catch unreachable;
+                build_lock.lock(io) catch |err| fatal.msg(
+                    "error: unable to lock the build for a rebuild: {s}\n",
+                    .{@errorName(err)},
+                );
                 if (docs_preview) debouncer.hold();
                 build.deinit(io, gpa);
                 build = serveBuild(io, gpa, &cfg, base_dir_path, &cmd, docs_theme_dir, docs_preview);
@@ -336,7 +343,7 @@ pub fn serve(io: Io, gpa: Allocator, args: []const []const u8) error{OutOfMemory
 
 /// Whether `zine.ziggy` can be found in this directory or a parent.
 ///
-/// The walk matches `Config.load`, so a Zine project started from a
+/// The walk matches `Config.load`, so a zine.ziggy project started from a
 /// subdirectory keeps the server it has today. A missing file is the docs
 /// preview; any other error is left for `Config.load` to report.
 fn zineConfigExists(io: Io, gpa: Allocator) bool {
@@ -811,7 +818,10 @@ pub const Server = struct {
         const mime_type = mime.extension_map.get(ext) orelse
             .@"application/octet-stream";
 
-        server.build_lock.lockShared(server.io) catch unreachable;
+        server.build_lock.lockShared(server.io) catch |err| fatal.msg(
+            "error: unable to lock the build for a request: {s}\n",
+            .{@errorName(err)},
+        );
         defer server.build_lock.unlockShared(server.io);
 
         if (server.build.any_prerendering_error) return sendError(
@@ -1183,7 +1193,10 @@ pub const Debouncer = struct {
     /// Thread-safe. To be called when a new event comes in
     pub fn newEvent(d: *Debouncer) void {
         {
-            d.cascade_mutex.lock(d.io) catch unreachable;
+            d.cascade_mutex.lock(d.io) catch |err| fatal.msg(
+                "error: unable to lock the rebuild debouncer: {s}\n",
+                .{@errorName(err)},
+            );
             defer d.cascade_mutex.unlock(d.io);
             if (d.suppress) return;
             d.cascade_start_ms = Io.Clock.awake.now(d.io).toMilliseconds();
@@ -1194,7 +1207,10 @@ pub const Debouncer = struct {
     /// Drop watcher events until `release`. Also cancels a cascade that
     /// already started, so a theme write cannot land in the channel.
     fn hold(d: *Debouncer) void {
-        d.cascade_mutex.lock(d.io) catch unreachable;
+        d.cascade_mutex.lock(d.io) catch |err| fatal.msg(
+            "error: unable to lock the rebuild debouncer: {s}\n",
+            .{@errorName(err)},
+        );
         defer d.cascade_mutex.unlock(d.io);
         d.suppress = true;
         d.cascade_start_ms = 0;
@@ -1208,7 +1224,10 @@ pub const Debouncer = struct {
             "error: unable to resume the file watcher: {s}",
             .{@errorName(err)},
         );
-        d.cascade_mutex.lock(d.io) catch unreachable;
+        d.cascade_mutex.lock(d.io) catch |err| fatal.msg(
+            "error: unable to lock the rebuild debouncer: {s}\n",
+            .{@errorName(err)},
+        );
         defer d.cascade_mutex.unlock(d.io);
         d.cascade_start_ms = 0;
         d.suppress = false;

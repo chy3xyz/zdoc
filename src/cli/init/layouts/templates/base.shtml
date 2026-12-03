@@ -15,13 +15,14 @@
 				<a href="$site.page('product').link()">产品</a>
 				<a href="$site.page('blog').link()">博客</a>
 				<a href="/docs/">文档</a>
+				<a href="/wiki/">词条</a>
 				<a href="/book/">论文</a>
 			</nav>
 		</header>
 		<super>
 		<footer class="foot">
 			<span :text="$site.title"></span>
-			<span>产品、博客、文档、论文</span>
+			<span>产品、博客、文档、词条、论文</span>
 		</footer>
 	</body>
 </html>

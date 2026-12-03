@@ -4,9 +4,10 @@
 
 | 交付 | 地址 | 怎么构建 |
 |---|---|---|
-| 产品页 | `/product/` | `zdoc site` |
-| 博客 | `/blog/` | `zdoc site` |
-| 文档 | `/docs/` | `zdoc docs docs --output public/docs --url-prefix /docs` |
-| 论文 | `/book/` | `zdoc ebook book --output public/book --url-prefix /book` |
+| 产品页 | `/product/` | `zdoc portal`（或单独 `zdoc site`） |
+| 博客 | `/blog/` | 同上 |
+| 文档 | `/docs/` | `zdoc portal`（或 `zdoc docs docs --output public/docs --url-prefix /docs`） |
+| 词条 | `/wiki/` | `zdoc portal`（或 `zdoc wiki wiki --output public/wiki --url-prefix /wiki`） |
+| 论文 | `/book/` | `zdoc portal`（或 `zdoc ebook book --output public/book --url-prefix /book`） |
 
-先构建门户，再把文档和论文放进同一个 `public/`。后一次构建不要把输出指到已经有 `index.html` 的目录。
+推荐一条命令：`zdoc portal`。它会把落地页、博客、文档、词条和论文写进同一个 `public/`，落地页上的 `/blog/`、`/docs/`、`/wiki/` 和 `/book/` 就能打开。

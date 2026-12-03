@@ -25,7 +25,9 @@ brew install zdoc
 
 `brew trust` is once per machine. After that, `brew upgrade zdoc` updates it. The formula lives in [chy3xyz/homebrew-tap](https://github.com/chy3xyz/homebrew-tap).
 
-Prebuilt binaries for Linux (x86_64 and ARM64), macOS (Apple Silicon and Intel) and Windows are on the [releases page](https://github.com/chy3xyz/zdoc/releases), with SHA-256 checksums. The Linux builds are statically linked against musl, so they run on glibc or musl with nothing else installed. Archives whose names end in `-slim` are the same targets without the tree-sitter grammars: a much smaller binary, and code blocks are not highlighted at build time.
+Release automation bumps that formula only when the repository secret `HOMEBREW_TAP_DEPLOY_KEY` is set. Without it the GitHub Release still publishes, but `brew upgrade zdoc` stays on the previous bottle — check the release job log for a skipped tap push if a new tag did not show up in Homebrew.
+
+Prebuilt binaries for Linux (x86_64 and ARM64), macOS (Apple Silicon and Intel) and Windows are on the [releases page](https://github.com/chy3xyz/zdoc/releases), with SHA-256 checksums. The Linux builds are statically linked against musl, so they run on glibc or musl with nothing else installed. Archives whose names end in `-slim` are the same targets without the tree-sitter grammars: a much smaller binary, and code blocks are not highlighted at build time. See [CHANGELOG.md](CHANGELOG.md) for what each release changes.
 
 Or build it:
 
@@ -48,7 +50,9 @@ Four commands, one for each kind of site:
 | `zdoc site` | `.smd` | `.shtml` templates in the project |
 | `zdoc blog` | `.smd` | the same, plus dates and a feed |
 | `zdoc docs` | `.md` | the Markdown tree |
-| `zdoc ebook` | `.md` | the Markdown tree |
+| `zdoc wiki` | `.md` | the same engine, defaulting to `wiki/` |
+| `zdoc ebook` | `.md` | the Markdown tree as a book |
+| `zdoc portal` | all of the above | landing + blog + docs + wiki + book into one `public/` |
 
 Open `public/` afterwards. The build also prints the links it could not resolve.
 
@@ -57,7 +61,8 @@ Start an official site, with a landing page, a product page, a blog, and Markdow
 ```bash
 zdoc init studio
 cd studio
-zdoc
+zdoc              # preview the landing
+zdoc portal       # build landing + blog + docs + wiki + book into public/
 ```
 
 ### A book
@@ -123,6 +128,7 @@ Docs written for GitHub usually have to be rewritten before another tool will ac
 - **Math and code captions.** `$...$` / `$$...$$` render with KaTeX. A fence info string like ```` ```js title="example.js" ```` adds a visible caption; `{1,3-5}` highlights those lines.
 - **Raw HTML is passed through.** Root-relative `href`, `src`, `poster` and `srcset` URLs get the site URL prefix and their content assets are installed. Script/style bodies and comments are left untouched; relative raw-HTML URLs stay exactly as written. Use `static/` for files that only exist at runtime.
 - **Dates come from git.** Each page shows its last commit, and `sitemap.xml` uses the same date as `<lastmod>`. A folder that is not a repository simply has no date.
+- **GEO is built in.** `llms.txt` lists every published page; each HTML page carries TechArticle JSON-LD. Set `host` in `site.yaml` when absolute URLs matter.
 
 | Write this | To do this |
 |---|---|
@@ -149,11 +155,13 @@ Pick the command from the shape of the site:
 | Official site, templates you edit | `zdoc site [dir]` | `.smd` pages, `.shtml` layouts, `zine.ziggy` |
 | Blog: dated posts and a feed | `zdoc blog [dir]` | the same |
 | Documentation: sidebar, outline, search | `zdoc docs [dir]` | `.md` / `.markdown` / `.smd`, no config file |
-| Book: cover, Contents, Previous and Next | `zdoc ebook [dir]` | the same, no config file |
+| Wiki: same engine, `[[wikilinks]]` and backlinks | `zdoc wiki [dir]` | defaults to `wiki/` |
+| Book: cover, Contents, Previous and Next | `zdoc ebook [dir]` | defaults to `book/` |
+| Landing + blog + docs + wiki + book in one `public/` | `zdoc portal [dir]` | what `zdoc init` writes |
 
-`zdoc docs` and `zdoc ebook` default to `docs/` when that directory exists, otherwise the current directory. `zdoc site` defaults to `site/` when `site/zine.ziggy` exists, and `zdoc blog` defaults to `blog/` the same way. Output defaults to `public/` next to where you ran the command.
+`zdoc docs`, `zdoc wiki`, and `zdoc ebook` default to `docs/`, `wiki/`, or `book/` when that directory exists, otherwise the current directory. `zdoc site` defaults to `site/` when `site/zine.ziggy` exists, and `zdoc blog` defaults to `blog/` the same way. Output defaults to `public/` next to where you ran the command. In docs, wiki and ebook trees you can write `[[Page]]` or `[[Page|label]]`; resolved pages show a backlinks list.
 
-For `docs` and `ebook`, do not add a `zine.ziggy`. Layouts and styles come from the built-in theme. A `.zdoc-theme/` directory next to the content replaces individual files: `custom.css` redeclares colors, and `site.yaml` sets the logo, footer, edit link and language switcher. `zdoc` with no subcommand previews that tree, and rebuilds when the Markdown or the theme changes. A directory that contains `zine.ziggy` still gets the site and blog development server.
+For `docs`, `wiki`, and `ebook`, do not add a `zine.ziggy`. Layouts and styles come from the built-in theme. A `.zdoc-theme/` directory next to the content replaces individual files: `custom.css` redeclares colors, and `site.yaml` sets the logo, footer, edit link and language switcher. `zdoc` with no subcommand previews that tree, and rebuilds when the Markdown or the theme changes. A directory that contains `zine.ziggy` still gets the site and blog development server.
 
 ```bash
 zdoc ebook path/to/chapters --output public --title "Book Title" --force
@@ -184,6 +192,8 @@ Put optional theme files in `.zdoc-theme/` next to the Markdown (`docs/.zdoc-the
 title: South Window
 lang: zh-CN
 url_prefix: /docs/
+host: https://docs.example.com
+description: Short site blurb for llms.txt and JSON-LD
 mermaid: node_modules/mermaid/dist
 logo: logo.svg
 footer: © 2026 South Window
@@ -201,6 +211,8 @@ versions:
 ```
 
 `title`, `lang`, `url_prefix` and `mermaid` are the same settings as the flags. The flag wins when both are present, which is how a one-off build overrides the file. `mermaid` is a path relative to the directory you run `zdoc` from, and it may be the bundle or the whole `dist` directory. The preview server reads this file, so a vendored diagram works there without a flag.
+
+GEO (generative-engine optimization): every docs / wiki / ebook build writes `llms.txt` next to `sitemap.xml`, a default `robots.txt` that points at the sitemap (skipped if you already ship `static/robots.txt`), and each page gets a `TechArticle` JSON-LD script plus a `<link rel="alternate">` to `llms.txt` (`$site.llmsTxt()`). Paths are site-absolute by default. Set `host` when you know the public origin so those files can emit absolute URLs; `description` is the one-line site blurb in `llms.txt` and `isPartOf`.
 
 `{path}` is the page's path relative to the content directory, so the edit link points at that file. `logo.svg` sits next to `site.yaml` and is copied into the theme assets. `locales` and `versions` are links, not a second build: publish each language or version with its own `zdoc docs` and `--url-prefix`, and the switcher sends the reader to the same page under the other prefix. The prefix that matches `--url-prefix` is marked as the current language or version. The header button stores a light or dark choice in the browser; until then the site follows the system.
 
@@ -220,11 +232,12 @@ Check a book by building it and walking Previous from the last chapter back to t
 
 ## Official site and blog
 
-`zdoc init` writes that project: a landing page, a product page and a blog in `.smd` / `.shtml`, plus `docs/` and `book/` for the other two commands. `zdoc site` and `zdoc blog` build from a `zine.ziggy`. Layouts are `.shtml` and live next to the content, so changing the homepage structure is an edit to a template and another build.
+`zdoc init` writes that project: a landing page, a product page and a blog in `.smd` / `.shtml` (posts live under `content/blog/`), plus `docs/`, `wiki/`, and `book/` for the Markdown commands. `zdoc portal` builds all of that into one `public/` — including `/blog/` and `/wiki/`. A sibling `blog/` directory with its own `zine.ziggy` is built into `public/blog` the same way. `zdoc site` and `zdoc blog` build from a `zine.ziggy` on their own. Layouts are `.shtml` and live next to the content, so changing the homepage structure is an edit to a template and another build.
 
 ```bash
 zdoc site          # site/ when site/zine.ziggy exists, else the current directory
 zdoc blog          # blog/ the same way
+zdoc portal        # landing + blog + docs/ + wiki/ + book/ into public/
 zdoc               # development server, from the directory that holds zine.ziggy
 zdoc init my-site --multilingual
 ```

@@ -20,16 +20,69 @@ const site_meta = @import("../docs/site_meta.zig");
 const Allocator = std.mem.Allocator;
 const BuildAsset = root.BuildAsset;
 
+/// Which Markdown-tree command the user typed. Docs and wiki share the same
+/// built-in theme; ebook picks the reading layout. Defaults for `[dir]` differ.
+pub const SiteKind = enum {
+    docs,
+    ebook,
+    wiki,
+
+    fn defaultDir(self: SiteKind) []const u8 {
+        return switch (self) {
+            .docs => "docs",
+            .ebook => "book",
+            .wiki => "wiki",
+        };
+    }
+
+    fn configMode(self: SiteKind) []const u8 {
+        return switch (self) {
+            .docs, .wiki => "docs",
+            .ebook => "ebook",
+        };
+    }
+
+    fn doneLabel(self: SiteKind) []const u8 {
+        return switch (self) {
+            .docs => "Documentation",
+            .ebook => "Reading",
+            .wiki => "Wiki",
+        };
+    }
+};
+
 pub fn docsCommand(io: Io, gpa: Allocator, args: []const []const u8) bool {
-    return run(io, gpa, args, false);
+    return run(io, gpa, args, .docs);
 }
 
 pub fn ebookCommand(io: Io, gpa: Allocator, args: []const []const u8) bool {
-    return run(io, gpa, args, true);
+    return run(io, gpa, args, .ebook);
 }
 
-fn run(io: Io, gpa: Allocator, args: []const []const u8, ebook: bool) bool {
-    const cmd = DocsOptions.parse(io, gpa, args, ebook) catch fatal.oom();
+pub fn wikiCommand(io: Io, gpa: Allocator, args: []const []const u8) bool {
+    return run(io, gpa, args, .wiki);
+}
+
+/// Which Markdown tree the live server should preview when there is no
+/// `zine.ziggy`. Prefers `docs/`, then `wiki/`, then `book/`, else docs mode
+/// on the current directory.
+pub fn previewSiteKind(io: Io) SiteKind {
+    return previewSiteKindFromFlags(
+        contentDirExists(io, "docs"),
+        contentDirExists(io, "wiki"),
+        contentDirExists(io, "book"),
+    );
+}
+
+fn previewSiteKindFromFlags(docs_exists: bool, wiki_exists: bool, book_exists: bool) SiteKind {
+    if (docs_exists) return .docs;
+    if (wiki_exists) return .wiki;
+    if (book_exists) return .ebook;
+    return .docs;
+}
+
+fn run(io: Io, gpa: Allocator, args: []const []const u8, kind: SiteKind) bool {
+    const cmd = DocsOptions.parse(io, gpa, args, kind) catch fatal.oom();
 
     worker.start(io);
     defer if (builtin.mode == .debug) worker.stopWaitAndDeinit(io);
@@ -76,14 +129,13 @@ fn run(io: Io, gpa: Allocator, args: []const []const u8, ebook: bool) bool {
     }
 
     const out = cmd.output_dir_path orelse "public";
-    const kind = if (ebook) "Reading" else "Documentation";
     std.debug.print(
         \\
         \\{s} site generated in '{s}/'.
         \\Point a web server at that directory to publish it.
         \\
         \\
-    , .{ kind, out });
+    , .{ kind.doneLabel(), out });
 
     return false;
 }
@@ -107,7 +159,7 @@ pub const DocsOptions = struct {
         ba.deinit(gpa);
     }
 
-    pub fn parse(io: Io, gpa: Allocator, args: []const []const u8, ebook: bool) !DocsOptions {
+    pub fn parse(io: Io, gpa: Allocator, args: []const []const u8, kind: SiteKind) !DocsOptions {
         var content_dir_path: ?[]const u8 = null;
         var base_dir_path: ?[]const u8 = null;
         var title: ?[]const u8 = null;
@@ -129,7 +181,7 @@ pub const DocsOptions = struct {
         while (idx < args.len) : (idx += 1) {
             const arg = args[idx];
             if (eql(u8, arg, "-h") or eql(u8, arg, "--help")) {
-                fatal.msg(help_message, .{});
+                fatal.usage(help_message, .{});
             } else if (eql(u8, arg, "-f") or eql(u8, arg, "--force")) {
                 force = true;
             } else if (eql(u8, arg, "-o") or eql(u8, arg, "--output")) {
@@ -201,10 +253,11 @@ pub const DocsOptions = struct {
             }
         }
 
-        // No path means "the docs folder people already have". A repository
-        // keeps that tree in `docs/`; a command run from inside the tree
-        // itself has no such subdirectory, and the current directory is it.
-        const content = chooseContentDir(content_dir_path, contentDirExists(io, "docs"));
+        // No path means the conventional sibling for this command (`docs/`,
+        // `book/`, or `wiki/`). Run from inside the tree itself and there is
+        // no such subdirectory, so the current directory is it.
+        const preferred = kind.defaultDir();
+        const content = chooseContentDir(content_dir_path, preferred, contentDirExists(io, preferred));
 
         // Without --base the content directory is also the base, which is the
         // common case: you point the command at your docs folder and it just
@@ -250,7 +303,7 @@ pub const DocsOptions = struct {
         // deserialization without ever being read.
         const cfg: root.Config = .{
             .zine_version = options.version,
-            .mode = if (ebook) "ebook" else "docs",
+            .mode = kind.configMode(),
             .site = .{ .simple = .{
                 .title = site_title,
                 .lang = site_lang,
@@ -279,15 +332,15 @@ pub const DocsOptions = struct {
     }
 };
 
-/// The content directory for `zdoc docs` when the caller may have omitted it.
+/// The content directory when the caller may have omitted it.
 ///
 /// An explicit path always wins, including a path that does not exist yet:
 /// that failure belongs to the build, which can name the directory the user
-/// actually typed. With no path, `docs/` is the conventional tree and `.` is
-/// the tree you are already standing in.
-fn chooseContentDir(explicit: ?[]const u8, docs_dir_exists: bool) []const u8 {
+/// actually typed. With no path, `preferred` (`docs` / `book` / `wiki`) is the
+/// conventional tree and `.` is the tree you are already standing in.
+fn chooseContentDir(explicit: ?[]const u8, preferred: []const u8, preferred_exists: bool) []const u8 {
     if (explicit) |dir| return dir;
-    if (docs_dir_exists) return "docs";
+    if (preferred_exists) return preferred;
     return ".";
 }
 
@@ -368,15 +421,23 @@ fn loadChrome(
 }
 
 test "chooseContentDir prefers an explicit path" {
-    try std.testing.expectEqualStrings("guide", chooseContentDir("guide", true));
+    try std.testing.expectEqualStrings("guide", chooseContentDir("guide", "docs", true));
 }
 
-test "chooseContentDir uses docs when that directory exists" {
-    try std.testing.expectEqualStrings("docs", chooseContentDir(null, true));
+test "chooseContentDir uses the preferred directory when it exists" {
+    try std.testing.expectEqualStrings("wiki", chooseContentDir(null, "wiki", true));
+    try std.testing.expectEqualStrings("book", chooseContentDir(null, "book", true));
 }
 
 test "chooseContentDir falls back to the current directory" {
-    try std.testing.expectEqualStrings(".", chooseContentDir(null, false));
+    try std.testing.expectEqualStrings(".", chooseContentDir(null, "docs", false));
+}
+
+test "previewSiteKind prefers docs, then wiki, then book" {
+    try std.testing.expect(previewSiteKindFromFlags(true, true, true) == .docs);
+    try std.testing.expect(previewSiteKindFromFlags(false, true, true) == .wiki);
+    try std.testing.expect(previewSiteKindFromFlags(false, false, true) == .ebook);
+    try std.testing.expect(previewSiteKindFromFlags(false, false, false) == .docs);
 }
 
 /// Derives a human-readable site title from the content directory name,
@@ -437,20 +498,24 @@ fn normalizeUrlPrefix(
 const help_message =
     \\Usage: zdoc docs [dir] [OPTIONS]
     \\       zdoc ebook [dir] [OPTIONS]
+    \\       zdoc wiki [dir] [OPTIONS]
     \\
     \\Build a website from a directory of Markdown files, with no configuration
-    \\file required. `zdoc docs` is a documentation site. `zdoc ebook` is the
-    \\same tree read as a book: the root page is the cover, and each other
-    \\page links to the previous and next chapter. Layouts and styles come
-    \\from the built-in theme. A '.zdoc-theme/' directory next to the
+    \\file required. `zdoc docs` is a documentation site. `zdoc wiki` is the
+    \\same engine pointed at a wiki tree (defaults to 'wiki/'). `zdoc ebook`
+    \\is the same tree read as a book: the root page is the cover, and each
+    \\other page links to the previous and next chapter. Layouts and styles
+    \\come from the built-in theme. A '.zdoc-theme/' directory next to the
     \\content can replace individual files, add custom.css, and carry
     \\site.yaml for a logo, footer, edit link and language switcher.
     \\
     \\Positional arguments:
     \\  [dir]               Directory containing the Markdown files.
-    \\                      Defaults to 'docs/' when that directory exists,
+    \\                      Defaults to 'docs/', 'book/', or 'wiki/' when that
+    \\                      directory exists for the matching command,
     \\                      otherwise the current directory.
     \\                      e.g. zdoc docs
+    \\                           zdoc wiki
     \\                           zdoc docs ~/projects/myapp/docs --output public
     \\
     \\Command specific options:

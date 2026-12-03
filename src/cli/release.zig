@@ -3,6 +3,7 @@ const Io = std.Io;
 const builtin = @import("builtin");
 const tracy = @import("tracy");
 const fatal = @import("../fatal.zig");
+const paths = @import("paths.zig");
 const root = @import("../root.zig");
 const worker = @import("../worker.zig");
 const Allocator = std.mem.Allocator;
@@ -27,7 +28,7 @@ fn run(io: Io, gpa: Allocator, args: []const []const u8, kind: Kind) bool {
     // Output stays next to where the command was typed. Entering the content
     // directory afterwards must not move `public/` inside that directory.
     const invoked_from = std.process.currentPathAlloc(io, gpa) catch fatal.oom();
-    const output_dir_path = absoluteOutput(gpa, invoked_from, cmd.output_dir_path);
+    const output_dir_path = paths.absoluteOutput(gpa, invoked_from, cmd.output_dir_path) catch fatal.oom();
     enterContentDir(io, kind, cmd.dir);
     const cfg, const base_dir_path = root.Config.load(io, gpa, .auto);
 
@@ -92,7 +93,7 @@ pub const Command = struct {
         while (idx < args.len) : (idx += 1) {
             const arg = args[idx];
             if (eql(u8, arg, "-h") or eql(u8, arg, "--help")) {
-                fatal.msg(help_message, .{});
+                fatal.usage(help_message, .{});
             } else if (eql(u8, arg, "-f") or eql(u8, arg, "--force")) {
                 force = true;
             } else if (eql(u8, arg, "-o") or eql(u8, arg, "--output")) {
@@ -197,12 +198,6 @@ fn ziggyIn(io: Io, dir_name: []const u8) bool {
     };
     file.close(io);
     return true;
-}
-
-fn absoluteOutput(gpa: Allocator, cwd: []const u8, output: ?[]const u8) []const u8 {
-    const rel = output orelse "public";
-    if (std.fs.path.isAbsolute(rel)) return rel;
-    return std.fs.path.resolve(gpa, &.{ cwd, rel }) catch fatal.oom();
 }
 
 const help_message =

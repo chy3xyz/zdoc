@@ -1,0 +1,6 @@
+# Optional chrome for `zdoc ebook`. Lives at book/.zdoc-theme/site.yaml.
+title: 作品如何变成收入
+lang: zh-CN
+url_prefix: /book/
+# host: https://book.example.com
+description: 南窗长文与读本

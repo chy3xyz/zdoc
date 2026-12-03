@@ -734,6 +734,31 @@ pre code .null {
   text-decoration: none;
 }
 
+.doc__backlinks {
+  margin-top: 2rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+
+.doc__backlinks-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+
+.doc__backlinks-list {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.doc__backlinks-list a {
+  text-decoration: none;
+}
+
+.doc__backlinks-list a:hover {
+  text-decoration: underline;
+}
+
 /* Mermaid blocks are rendered client-side, so keep them unstyled by the
    highlighter and let mermaid take over. */
 pre.mermaid {

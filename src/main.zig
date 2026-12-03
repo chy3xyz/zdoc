@@ -29,6 +29,10 @@ const Command = enum {
     docs,
     /// The same Markdown tree as `docs`, rendered as a book.
     ebook,
+    /// The same engine as `docs`, defaulting to a `wiki/` tree.
+    wiki,
+    /// Build the landing, docs, wiki, and book into one `public/` tree.
+    portal,
     help,
     @"-h",
     @"--help",
@@ -50,6 +54,7 @@ else
 
 pub fn main(init: std.process.Init) u8 {
     const io = init.io;
+    @import("fatal.zig").debug_trace = init.environ_map.contains("ZDOC_DEBUG_TRACE");
 
     root.progress = std.Progress.start(io, .{ .draw_buffer = &root.progress_buf });
     defer root.progress.end();
@@ -57,7 +62,7 @@ pub fn main(init: std.process.Init) u8 {
     if (builtin.mode == .debug) {
         std.debug.print(
             \\*-----------------------------------------------*
-            \\|    WARNING: THIS IS A DEBUG BUILD OF ZINE     |
+            \\|    WARNING: THIS IS A DEBUG BUILD OF ZDOC     |
             \\|-----------------------------------------------|
             \\| Debug builds enable expensive sanity checks   |
             \\| that reduce performance.                      |
@@ -66,12 +71,11 @@ pub fn main(init: std.process.Init) u8 {
             \\|                                               |
             \\|       zig build -Doptimize=fast               |
             \\|                                               |
-            \\| If you're investigating a bug in Zine, then a |
-            \\| debug build might turn confusing behavior     |
-            \\| into a crash.                                 |
+            \\| For a stack trace on fatal errors, set:       |
             \\|                                               |
-            \\| To disable all forms of concurrency, you can  |
-            \\| add the following flag to your build command: |
+            \\|           ZDOC_DEBUG_TRACE=1                  |
+            \\|                                               |
+            \\| To disable all forms of concurrency, add:     |
             \\|                                               |
             \\|              -Dsingle-threaded                |
             \\|                                               |
@@ -88,7 +92,7 @@ pub fn main(init: std.process.Init) u8 {
             \\| Tracing introduces a significant performance  |
             \\| overhead.                                     |
             \\|                                               |
-            \\| If you're not interested in tracing Zine,     |
+            \\| If you're not interested in tracing zdoc,     |
             \\| remove `-Dtracy` when building again.         |
             \\*-----------------------------------------------*
             \\
@@ -105,7 +109,7 @@ pub fn main(init: std.process.Init) u8 {
             \\| performance overhead.                         |
             \\|                                               |
             \\| If you're not interested in debugging         |  
-            \\| concurrency bugs in Zine, remove `-Dtsan`     |
+            \\| concurrency bugs in zdoc, remove `-Dtsan`     |
             \\| when building again.                          |
             \\*-----------------------------------------------*
             \\
@@ -133,6 +137,8 @@ pub fn main(init: std.process.Init) u8 {
         .debug => @import("cli/debug.zig").debug(io, gpa, args[2..]),
         .docs => @import("cli/docs.zig").docsCommand(io, gpa, args[2..]),
         .ebook => @import("cli/docs.zig").ebookCommand(io, gpa, args[2..]),
+        .wiki => @import("cli/docs.zig").wikiCommand(io, gpa, args[2..]),
+        .portal => @import("cli/portal.zig").portalCommand(io, gpa, args[2..]),
         .@"install-schemas" => @import("cli/install-schemas.zig").install_schemas(io, gpa, args[2..]),
         .help, .@"-h", .@"--help" => fatal.help(),
         .version, .@"-v", .@"--version" => printVersion(),

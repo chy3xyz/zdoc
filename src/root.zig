@@ -4,6 +4,7 @@ const assert = std.debug.assert;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const docs = @import("docs.zig");
+const site_meta = @import("docs/site_meta.zig");
 const Writer = std.Io.Writer;
 const Component = std.Uri.Component;
 const builtin = @import("builtin");
@@ -1110,6 +1111,11 @@ pub fn run(
                 \\
             , .{docs_excluded_pages});
         }
+        // Title index for `[[wikilink]]` after exclude, so dropped pages
+        // are not link targets.
+        for (build.variants) |*v| {
+            docs.buildTitleIndex(gpa, v) catch fatal.oom();
+        }
     }
 
     if (cfg.isDocs() and options.git_dates) {
@@ -1405,6 +1411,12 @@ pub fn run(
         progress_page_analyze.setEstimatedTotalItems(pages_to_analyze);
         worker.wait(); // pages have been analyzed
         progress_page_analyze.end();
+
+        if (cfg.isDocs()) {
+            for (build.variants) |*v| {
+                docs.invertBacklinks(gpa, v) catch fatal.oom();
+            }
+        }
     }
 
     for (build.templates.keys(), build.templates.values()) |tpn, *template| {
@@ -2064,13 +2076,67 @@ pub fn run(
                 simple_url_prefix,
                 build.docs_git_dates,
             ) catch |err| switch (err) {
-                error.WriteFailed => {},
-                error.OutOfMemory => fatal.oom(),
+                // Allocating writers map OOM to WriteFailed; never publish a
+                // truncated sitemap/llms.txt.
+                error.WriteFailed, error.OutOfMemory => fatal.oom(),
             };
             out_dir.writeFile(io, .{
                 .sub_path = docs.Sitemap.file_name,
                 .data = sitemap_aw.written(),
             }) catch |e| fatal.file(docs.Sitemap.file_name, e);
+
+            // GEO: short Markdown index for generative engines. Same page set
+            // as the sitemap; `host` from site.yaml turns paths into absolute
+            // URLs when the author knows the public origin.
+            var llms_aw: std.Io.Writer.Allocating = .init(arena);
+            const llms_section: []const u8 = if (cfg.isEbook())
+                "Book"
+            else if (std.mem.eql(u8, site_meta.trimSlash(simple_url_prefix), "wiki"))
+                "Wiki"
+            else
+                "Docs";
+            docs.LlmsTxt.write(
+                arena,
+                &llms_aw.writer,
+                .{
+                    .title = switch (cfg.site) {
+                        .simple => |s| s.title,
+                        .multilingual => |ml| if (ml.locales.len != 0)
+                            ml.locales[0].site_title
+                        else
+                            "Docs",
+                    },
+                    .description = cfg.chrome.description,
+                    .host = cfg.chrome.host,
+                    .section = llms_section,
+                },
+                ptrs,
+                simple_url_prefix,
+            ) catch fatal.oom();
+            out_dir.writeFile(io, .{
+                .sub_path = docs.LlmsTxt.file_name,
+                .data = llms_aw.written(),
+            }) catch |e| fatal.file(docs.LlmsTxt.file_name, e);
+
+            // Default robots.txt unless the author already shipped one via
+            // `static/robots.txt` (copied into the output earlier).
+            const has_robots = blk: {
+                out_dir.access(io, docs.RobotsTxt.file_name, .{}) catch |err| switch (err) {
+                    error.FileNotFound => break :blk false,
+                    else => break :blk true,
+                };
+                break :blk true;
+            };
+            if (!has_robots) {
+                var robots_aw: std.Io.Writer.Allocating = .init(arena);
+                docs.RobotsTxt.write(&robots_aw.writer, .{
+                    .host = cfg.chrome.host,
+                }) catch fatal.oom();
+                out_dir.writeFile(io, .{
+                    .sub_path = docs.RobotsTxt.file_name,
+                    .data = robots_aw.written(),
+                }) catch |e| fatal.file(docs.RobotsTxt.file_name, e);
+            }
 
             // A search index per locale, written under that locale's output
             // prefix. `$site.searchIndex()` already prefixes the link, so each

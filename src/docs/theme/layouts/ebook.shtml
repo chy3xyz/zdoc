@@ -50,6 +50,14 @@
 			</ol>
 		</section>
 	</ctx>
+	<ctx :if="$page.hasBacklinks()">
+		<section class="doc__backlinks" aria-label="Backlinks">
+			<h2 class="doc__backlinks-title">Links to this page</h2>
+			<ul class="doc__backlinks-list" :loop="$page.backlinks()">
+				<li><a href="$loop.it.link()" :text="$loop.it.title"></a></li>
+			</ul>
+		</section>
+	</ctx>
 
 	<nav class="ebook__turn">
 		<ctx :if="$page.prevChapter?()">

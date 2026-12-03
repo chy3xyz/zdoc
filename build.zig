@@ -378,6 +378,10 @@ pub fn build(b: *std.Build) !void {
     const docs_fixture = b.step("docs-fixture", "build the docs fixture and check its output");
     setupDocsFixture(b, zdoc_exe, docs_fixture);
     test_step.dependOn(docs_fixture);
+
+    const portal_fixture = b.step("portal-fixture", "init a portal and check the combined public tree");
+    setupPortalFixture(b, zdoc_exe, portal_fixture);
+    test_step.dependOn(portal_fixture);
 }
 
 /// The slugger is pure Zig with no dependency on the rest of the codebase, so
@@ -424,6 +428,86 @@ fn setupUnitTests(b: *std.Build, test_step: *std.Build.Step) void {
         }),
     });
     test_step.dependOn(&b.addRunArtifact(site_meta_tests).step);
+
+    const jsonld_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/docs/JsonLd.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(jsonld_tests).step);
+
+    const robots_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/docs/RobotsTxt.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(robots_tests).step);
+
+    const paths_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/cli/paths.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(paths_tests).step);
+
+    const titles_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/cli/titles.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(titles_tests).step);
+
+    const wikilinks_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/docs/Wikilinks.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(wikilinks_tests).step);
+}
+
+fn setupPortalFixture(
+    b: *std.Build,
+    zdoc_exe: *std.Build.Step.Compile,
+    step: *std.Build.Step,
+) void {
+    const src = b.path("zig-out/portal-fixture-src");
+    const out = b.path("zig-out/portal-fixture");
+
+    const init_run = b.addRunArtifact(zdoc_exe);
+    init_run.has_side_effects = true;
+    init_run.addArgs(&.{"init"});
+    init_run.addDirectoryArg(src);
+
+    const portal_run = b.addRunArtifact(zdoc_exe);
+    portal_run.has_side_effects = true;
+    portal_run.addArgs(&.{"portal"});
+    portal_run.addDirectoryArg(src);
+    portal_run.addArgs(&.{ "--output" });
+    portal_run.addDirectoryArg(out);
+    portal_run.step.dependOn(&init_run.step);
+
+    const check_exe = b.addExecutable(.{
+        .name = "check-portal-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("build/check_portal_fixture.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    const check = b.addRunArtifact(check_exe);
+    check.addDirectoryArg(out);
+    check.step.dependOn(&portal_run.step);
+    step.dependOn(&check.step);
 }
 
 fn setupDocsFixture(
@@ -566,7 +650,11 @@ fn setupSnapshotTesting(
                 "snapshot",
             });
 
-            _ = b.run(&.{ "rm", "-rf", snapshot_path });
+            // Must be a build step, not `b.run` at configure time: the latter
+            // deletes golden HTML under `tests/*/snapshot/` on every
+            // `zig build` invocation, including unrelated steps.
+            const clean = b.addSystemCommand(&.{ "rm", "-rf", snapshot_path });
+            clean.setName(b.fmt("clean {s}", .{snapshot_path}));
 
             const run_zdoc = b.addRunArtifact(zdoc_exe);
             run_zdoc.addArg("release");
@@ -574,6 +662,7 @@ fn setupSnapshotTesting(
             run_zdoc.addArg("--output=snapshot");
             run_zdoc.setCwd(b.path(src_path));
             run_zdoc.has_side_effects = true;
+            run_zdoc.step.dependOn(&clean.step);
 
             const stderr_out = run_zdoc.captureStdErr(.{});
             const update_snap = b.addUpdateSourceFiles();
@@ -606,7 +695,8 @@ fn setupSnapshotTesting(
                 "snapshot",
             });
 
-            _ = b.run(&.{ "rm", "-rf", snapshot_path });
+            const clean = b.addSystemCommand(&.{ "rm", "-rf", snapshot_path });
+            clean.setName(b.fmt("clean {s}", .{snapshot_path}));
 
             const run_zdoc = b.addRunArtifact(zdoc_exe);
             run_zdoc.addArg("release");
@@ -615,6 +705,7 @@ fn setupSnapshotTesting(
             run_zdoc.addArg("--output=snapshot");
             run_zdoc.setCwd(b.path(src_path));
             run_zdoc.has_side_effects = true;
+            run_zdoc.step.dependOn(&clean.step);
 
             const stderr_out = run_zdoc.captureStdErr(.{});
             const update_snap = b.addUpdateSourceFiles();

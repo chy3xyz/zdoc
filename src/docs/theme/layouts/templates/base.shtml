@@ -32,6 +32,10 @@
 			<meta property="og:type" content="article">
 		</ctx>
 		<meta property="og:site_name" content="$site.title">
+		<!-- GEO: TechArticle JSON-LD. Built as one element because SuperHTML
+		     cannot concatenate strings into a script body. -->
+		<ctx :html="$page.jsonLd()"></ctx>
+		<link rel="alternate" type="text/plain" title="LLM instructions" href="$site.llmsTxt()">
 		<link rel="stylesheet" href="$site.asset('zdoc.css').link()">
 		<link rel="stylesheet" href="$site.asset('custom.css').link()">
 		<script defer src="$site.asset('zdoc.js').link()"></script>
@@ -490,6 +494,14 @@
 								</ctx>
 							</li>
 						</ol>
+					</section>
+				</ctx>
+				<ctx :if="$page.hasBacklinks()">
+					<section class="doc__backlinks" aria-label="Backlinks">
+						<h2 class="doc__backlinks-title">Links to this page</h2>
+						<ul class="doc__backlinks-list" :loop="$page.backlinks()">
+							<li><a href="$loop.it.link()" :text="$loop.it.title"></a></li>
+						</ul>
 					</section>
 				</ctx>
 				<nav class="doc__pager" aria-label="Pages">

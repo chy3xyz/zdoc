@@ -5,7 +5,7 @@
 	<section class="hero">
 		<div class="hero-copy">
 			<h1>创作完成之后，才开始卖</h1>
-			<p class="sub">做完的作品从这里分成产品、博客、文档和论文。</p>
+			<p class="sub">做完的作品从这里分成产品、博客、文档、词条和论文。</p>
 			<div class="actions">
 				<a class="btn" href="$site.page('product').link()">看产品</a>
 				<a class="btn ghost" href="/book/">读论文</a>
@@ -30,6 +30,10 @@
 		<a class="room room-docs" href="/docs/">
 			<strong>文档</strong>
 			<span>步骤写在这里，不写在介绍页。</span>
+		</a>
+		<a class="room room-wiki" href="/wiki/">
+			<strong>词条</strong>
+			<span>互相引用的知识页，用双方括号链接。</span>
 		</a>
 		<a class="room room-paper" href="/book/">
 			<strong>论文</strong>
